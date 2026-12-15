@@ -1,0 +1,4 @@
+# MLP settings (implemented in Phase 5). 3 to 4 dense layers per the guide.
+name: mlp
+hidden_dims: [256, 128, 64]
+dropout: 0.2

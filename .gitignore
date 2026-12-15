@@ -1,0 +1,34 @@
+# --- Guide rule: data/, keys/ and results/ are never committed ---
+data/raw/*
+data/interim/*
+data/processed/*
+results/*
+keys/*
+!data/raw/.gitkeep
+!data/interim/.gitkeep
+!data/processed/.gitkeep
+!results/.gitkeep
+!keys/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Virtual environment
+.venv/
+venv/
+
+# Hydra / MLflow run folders
+outputs/
+multirun/
+mlruns/
+
+# Secrets and editors
+.env
+*.pem
+.vscode/*
+!.vscode/settings.json
+.DS_Store

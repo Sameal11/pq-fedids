@@ -1,0 +1,9 @@
+# UNSW-NB15 dataset settings. File names are filled in during Phase 2,
+# once the official CSVs are in data/raw/unsw_nb15/.
+name: unsw_nb15
+raw_dir: data/raw/unsw_nb15
+label_column: label          # 0 = normal, 1 = attack (binary)
+attack_cat_column: attack_cat  # 9 attack families + Normal (multiclass)
+task: binary                 # binary | multiclass
+test_size: 0.2               # held-out global test set no client trains on
+val_size: 0.1

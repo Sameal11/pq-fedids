@@ -1,0 +1,20 @@
+# Makes src/pq_fedids an installable package, so any script (or Person B's
+# Flower code) can simply write:  from pq_fedids.data.loader import load_partitions
+# Install in editable mode once:  pip install -e .
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pq_fedids"
+version = "0.1.0"
+description = "PQ-FedIDS: Post-Quantum Federated Intrusion Detection System"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

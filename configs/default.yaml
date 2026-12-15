@@ -1,0 +1,26 @@
+# Default experiment config (Hydra). Override from the command line, e.g.
+#   python scripts/train_centralized.py data=unsw_nb15 model=mlp seed=7
+defaults:
+  - data: unsw_nb15
+  - model: mlp
+  - _self_
+
+seed: 42                 # one fixed seed per run, saved with its results (guide, Section 7)
+device: cpu              # "cuda" if a GPU is available
+
+paths:
+  raw: data/raw
+  interim: data/interim
+  processed: data/processed
+  results: results
+
+training:                # guide Section 6 starting values
+  optimizer: adam
+  lr: 0.001
+  batch_size: 256
+  epochs: 20
+
+partition:               # used from Phase 4
+  num_clients: 5
+  strategy: iid          # iid | dirichlet | domain | quantity
+  dirichlet_alpha: 0.5   # 0.1 very skewed, 0.5 moderate, 10 close to IID
