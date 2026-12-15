@@ -19,5 +19,24 @@ attack_cat_column: attack_cat  # 9 attack families + Normal (multiclass)
 normal_class: Normal         # attack_cat value for benign traffic
 
 task: binary                 # binary | multiclass
-test_size: 0.2               # held-out global test set no client trains on
-val_size: 0.1
+test_size: 0.2               # held-out global test set no client trains on (of all cleaned rows)
+val_size: 0.1                # validation share OF THE TRAINING PART (overall 72/8/20)
+stratify_column: attack_cat  # keep every attack family's share equal across splits
+
+# Phase 3 preprocessing (scripts/preprocess.py). Order: combine files -> drop
+# NaN/inf rows -> drop/clip columns -> duplicate & conflict rules -> split ->
+# fit TabularPreprocessor on train only -> transform train/val/test.
+preprocess:
+  drop_columns: [id, stcpb, dtcpb]   # row number + random TCP sequence numbers
+  clip_upper:
+    is_ftp_login: 1                  # documented as binary; raw data has 2 and 4
+  categorical_columns: [proto, service, state]   # one-hot encoded
+  rare_categories:                   # values below this share of TRAIN rows -> "other"
+    proto: 0.001                     # cleaned train: keeps tcp, udp, arp, unas, ospf (gap: ospf 193 rows, sctp 52)
+  other_label: other
+  log1p_skew_threshold: 2.0          # log1p if non-negative, >2 distinct values, skew > this (train)
+  # proto grouping and float32 rounding can make two different raw records
+  # identical model inputs. If true, drop val rows whose model input equals a
+  # train row, and test rows equal to a train or val row (nothing is fitted).
+  drop_eval_rows_seen_in_train: true
+
