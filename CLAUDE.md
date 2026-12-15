@@ -46,6 +46,7 @@ Shared files (`configs/default.yaml`, `README.md`) change only after asking me.
 - Activate env (Windows): `.venv\Scripts\Activate.ps1`  (Linux/macOS: `source .venv/bin/activate`)
 - Check environment: `python scripts/check_env.py`
 - Tests: `pytest -q`
+- Explore raw data (read-only): `python scripts/explore_data.py data=unsw_nb15`
 - Preprocess: `python scripts/preprocess.py data=unsw_nb15`
 - Centralized training: `python scripts/train_centralized.py data=unsw_nb15 model=mlp`
 
@@ -54,3 +55,4 @@ Shared files (`configs/default.yaml`, `README.md`) change only after asking me.
 
 ## Progress log (update at the end of each phase)
 - Phase 1: COMPLETED 2026-12-15 — Python 3.11.9 (installed via winget, user scope), `.venv` created, torch 2.15.0+cpu, all requirements + `pip install -e .` installed, `check_env.py` passes all checks.
+- Phase 2: COMPLETED 2026-12-15 — official UNSW-NB15 partitioned CSVs (train 175,341 / test 82,332 rows, 45 cols). `loader.py` (raw loading), `scripts/explore_data.py`, `tests/test_loader.py` (8 pass). Report: `results/reports/unsw_nb15_exploration.md`. Key facts for Phase 3: 0 missing/inf; train has 67,601 duplicate rows ignoring `id`; 4,247 test rows identical to train rows; Worms only 174 rows.

@@ -1,9 +1,23 @@
-# UNSW-NB15 dataset settings. File names are filled in during Phase 2,
-# once the official CSVs are in data/raw/unsw_nb15/.
+# UNSW-NB15 dataset settings.
+# Source: official UNSW "partitioned" CSVs (Moustafa and Slay, 2015), placed in
+# data/raw/unsw_nb15/. These files already exclude srcip, sport, dstip, dsport,
+# stime and ltime; the only identifier left is the row number `id`.
 name: unsw_nb15
 raw_dir: data/raw/unsw_nb15
+
+files:
+  train: UNSW_NB15_training-set.csv   # 175,341 rows, 45 columns
+  test: UNSW_NB15_testing-set.csv     # 82,332 rows, 45 columns
+  features: NUSW-NB15_features.csv    # descriptions of the full 49-column version
+
+encoding: utf-8-sig          # the data CSVs start with a UTF-8 BOM; utf-8-sig strips it
+features_encoding: cp1252    # the feature-description file is Windows-1252, not UTF-8
+
+row_id_column: id            # row number only; ignored when looking for duplicates
 label_column: label          # 0 = normal, 1 = attack (binary)
 attack_cat_column: attack_cat  # 9 attack families + Normal (multiclass)
+normal_class: Normal         # attack_cat value for benign traffic
+
 task: binary                 # binary | multiclass
 test_size: 0.2               # held-out global test set no client trains on
 val_size: 0.1
