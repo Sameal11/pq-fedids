@@ -439,3 +439,68 @@ def _dummy_partitions(data_cfg: Mapping[str, Any], s: Mapping[str, Any], seed: i
         "partition_file": None, "n_test": len(y_test),
     }
     return Partitions(clients, (X_test, y_test), metadata)
+
+
+# ==========================================================================
+# Phase 6: centralized baseline data (all pooled training data, one model)
+# ==========================================================================
+class CentralizedData(NamedTuple):
+    """Return value of load_centralized. Unpacks as (train, val, test, metadata);
+    train / val / test are (X float32, y int64) tuples."""
+    train: tuple[np.ndarray, np.ndarray]
+    val: tuple[np.ndarray, np.ndarray]
+    test: tuple[np.ndarray, np.ndarray]
+    metadata: dict[str, Any]
+
+
+def load_centralized(cfg: Mapping[str, Any]) -> CentralizedData:
+    """Phase 3's train / val / test splits as arrays, for cfg.data.task.
+
+    The centralized baseline (guide Section 9: "the upper bound") trains on
+    the whole training split, early-stops on the Phase 3 validation split and
+    is scored once on the test split - the same global test set the
+    federated runs use. Class weights are the global balanced weights from
+    the training split, capped at model.loss.max_class_weight and normalised.
+
+    data=dummy: random data of the same shape (all of the dummy training rows
+    in one "client" with a 10% validation split) - for tests only.
+    """
+    data_cfg = cfg["data"]
+    task = str(data_cfg.get("task", "binary"))
+    if task not in TASKS:
+        raise ValueError(f"data.task must be one of {TASKS}, got {task!r}")
+    max_weight = max_class_weight_from_cfg(cfg)
+
+    if data_cfg["name"] == "dummy":
+        s = {**partition_settings(cfg), "num_clients": 1, "strategy": "iid"}
+        clients, test, pmeta = _dummy_partitions(data_cfg, s, int(cfg["seed"]), task, max_weight)
+        c = clients[0]
+        keep = ("dataset", "dummy", "task", "warning", "input_dim", "num_classes", "classes",
+                "class_weights", "class_weights_raw", "max_class_weight", "feature_names")
+        meta = {k: pmeta[k] for k in keep}
+        meta.update({"rows": {"train": len(c.y_train), "val": len(c.y_val), "test": len(test[1])},
+                     "train_fingerprint": None,
+                     "class_weights_note": "dummy training rows, capped and normalised"})
+        return CentralizedData((c.X_train, c.y_train), (c.X_val, c.y_val), test, meta)
+
+    frames, pmeta = load_processed(cfg, ("train", "val", "test"))
+    features = pmeta["feature_columns"]
+    arrays, classes, raw_weights = {}, None, None
+    for split, df in frames.items():
+        y, split_classes, split_raw = _task_targets(df, pmeta, task)
+        arrays[split] = (df[features].to_numpy(dtype=np.float32), y)
+        if split == "train":
+            classes, raw_weights = split_classes, split_raw   # weights from TRAIN only (Phase 3)
+    meta = {
+        "dataset": data_cfg["name"], "dummy": False, "task": task,
+        "input_dim": len(features), "num_classes": len(classes), "classes": classes,
+        "class_weights": cap_class_weights(raw_weights, max_weight),
+        "class_weights_raw": raw_weights, "max_class_weight": max_weight,
+        "class_weights_note": ("global balanced weights from the training split (Phase 3), capped at "
+                               "max_class_weight and normalised to mean 1"),
+        "feature_names": list(features),
+        "rows": {s: len(a[1]) for s, a in arrays.items()},
+        "train_fingerprint": _fingerprint(frames["train"]),
+        "preprocessing_seed": pmeta.get("seed"),
+    }
+    return CentralizedData(arrays["train"], arrays["val"], arrays["test"], meta)
