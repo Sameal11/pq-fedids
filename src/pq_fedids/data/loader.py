@@ -1,25 +1,49 @@
 """
 loader.py - read raw intrusion-detection datasets from disk.
 
-Phase 2 scope: loading only. Every function here returns the data exactly as it
-is stored in the CSV files - no rows are dropped and no values are changed.
-Cleaning, encoding and scaling happen in preprocess.py (Phase 3).
+Raw loading (Phase 2): every raw loader returns the data exactly as stored in
+the CSV files - no rows are dropped and no values are changed. Cleaning,
+encoding and scaling happen in preprocess.py (Phase 3).
 
-Later phases add `load_partitions(cfg)` here (the contract with Person B):
-one training set per client plus one global test set.
+Federated loading (Phase 4) - the contract with Person B:
+
+    clients, (X_test, y_test), meta = load_partitions(cfg)
+    for X_train, y_train, X_val, y_val in clients: ...
+
+Only the processed TRAINING split is divided across clients (each client gets
+a local validation split); the processed TEST split is returned whole as the
+global test set and is never partitioned. `data=dummy` returns random data of
+the same shape without any files.
 
 Config fields used (configs/data/<name>.yaml):
     name, raw_dir, files.{train,test,features}, encoding, features_encoding,
-    label_column, attack_cat_column
+    label_column, attack_cat_column, task, partition.*
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
+import numpy as np
 import pandas as pd
+from omegaconf import DictConfig, OmegaConf
+
+from pq_fedids.data.partition import (
+    client_class_counts,
+    label_skew,
+    load_plan,
+    make_partition_plan,
+    plan_params,
+    save_plan,
+    strategy_tag,
+)
+
+log = logging.getLogger(__name__)
 
 # src/pq_fedids/data/loader.py -> parents[3] is the project root.
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -142,3 +166,242 @@ def load_raw_dataset(data_cfg: Mapping[str, Any]) -> dict[str, pd.DataFrame]:
     if name not in _RAW_LOADERS:
         raise ValueError(f"No raw loader for dataset {name!r}. Known: {sorted(_RAW_LOADERS)}")
     return _RAW_LOADERS[name](data_cfg)
+
+
+# ==========================================================================
+# Phase 4: federated partitions (contract with Person B)
+# ==========================================================================
+class ClientData(NamedTuple):
+    """One client's local data. Unpacks as (X_train, y_train, X_val, y_val)."""
+    X_train: np.ndarray   # float32, shape (n_train, input_dim)
+    y_train: np.ndarray   # int64 class indices
+    X_val: np.ndarray
+    y_val: np.ndarray
+
+
+class Partitions(NamedTuple):
+    """Return value of load_partitions. Unpacks as (clients, (X_test, y_test), metadata)."""
+    clients: list[ClientData]
+    test: tuple[np.ndarray, np.ndarray]   # global test set: never given to any client
+    metadata: dict[str, Any]
+
+
+PARTITION_DEFAULTS: dict[str, Any] = {
+    "num_clients": 5, "strategy": "iid", "dirichlet_alpha": 0.5, "quantity_alpha": 0.5,
+    "min_client_size": 1, "max_resample_tries": 1000, "local_val_size": 0.1, "reuse_saved": True,
+}
+TASKS = ("binary", "multiclass")
+
+
+def _plain(x: Any) -> Any:
+    """DictConfig -> plain dict/list (anything else unchanged)."""
+    return OmegaConf.to_container(x, resolve=True) if isinstance(x, DictConfig) else x
+
+
+def partition_settings(cfg: Mapping[str, Any]) -> dict[str, Any]:
+    """Code defaults <- cfg.data.partition (dataset) <- cfg.partition (shared default.yaml)."""
+    data_part = _plain(cfg["data"].get("partition")) or {}
+    shared = _plain(cfg.get("partition")) or {}
+    return {**PARTITION_DEFAULTS, **data_part, **shared}
+
+
+def load_processed(cfg: Mapping[str, Any], splits: tuple[str, ...] = ("train", "val", "test")
+                   ) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
+    """Read Phase 3 output: <paths.processed>/<name>/{split}.parquet + metadata.json."""
+    name = cfg["data"]["name"]
+    root = resolve_path(cfg["paths"]["processed"]) / name
+    meta_path = root / "metadata.json"
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"No processed data in {root}. "
+                                f"Run: python scripts/preprocess.py data={name}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    frames = {}
+    for s in splits:
+        path = root / f"{s}.parquet"
+        if not path.is_file():
+            raise FileNotFoundError(f"{path} is missing. Run: python scripts/preprocess.py data={name}")
+        frames[s] = pd.read_parquet(path)
+    return frames, meta
+
+
+def _task_targets(df: pd.DataFrame, meta: Mapping[str, Any], task: str
+                  ) -> tuple[np.ndarray, list[str], list[float]]:
+    """Targets as int64 class indices, the class names in index order and the
+    (train-only, Phase 3) class weights in the same order."""
+    if task == "binary":
+        col = meta["label_column"]
+        classes, keys = ["normal", "attack"], ["0", "1"]
+        y = df[col].to_numpy(dtype=np.int64)
+    elif task == "multiclass":
+        col = meta["attack_cat_column"]
+        classes = keys = list(meta["attack_cat_classes"])
+        index = {c: i for i, c in enumerate(classes)}
+        mapped = df[col].astype(str).map(index)
+        if mapped.isna().any():
+            raise ValueError(f"Unknown {col} values: {sorted(df[col][mapped.isna()].unique())}")
+        y = mapped.to_numpy(dtype=np.int64)
+    else:
+        raise ValueError(f"data.task must be one of {TASKS}, got {task!r}")
+    weights = meta["class_weights"][col]
+    return y, classes, [float(weights[k]) for k in keys]
+
+
+def _fingerprint(df: pd.DataFrame) -> str:
+    """Short hash of a DataFrame's contents (detects changed processed data)."""
+    return hashlib.sha256(pd.util.hash_pandas_object(df, index=False).to_numpy().tobytes()).hexdigest()[:16]
+
+
+def _decode_onehot(df: pd.DataFrame, prefix: str) -> np.ndarray:
+    """Recover the category of each row from one-hot columns `<prefix><value>`."""
+    cols = [c for c in df.columns if c.startswith(prefix)]
+    if not cols:
+        raise ValueError(f"No one-hot columns start with {prefix!r}")
+    values = df[cols].to_numpy()
+    if not np.all(values.sum(axis=1) == 1):
+        raise ValueError(f"Rows without exactly one active {prefix!r} column cannot be assigned a domain")
+    return np.array([c[len(prefix):] for c in cols])[values.argmax(axis=1)]
+
+
+def _counts_by_class(parts: list[np.ndarray], y: np.ndarray, n_classes: int) -> list[list[int]]:
+    return [np.bincount(y[p], minlength=n_classes).tolist() for p in parts]
+
+
+def load_partitions(cfg: Mapping[str, Any]) -> Partitions:
+    """Split the processed training data across clients; return arrays.
+
+    Returns Partitions(clients, (X_test, y_test), metadata):
+      clients   list of ClientData(X_train, y_train, X_val, y_val), one per client
+      test      the global test set (never partitioned, never in a client)
+      metadata  input_dim, num_classes, classes, class_weights (list, class
+                order), task, strategy/params, client sizes and class counts,
+                partition_file, ...
+
+    Settings: cfg.partition.{num_clients, strategy, dirichlet_alpha} (shared
+    default.yaml) and cfg.data.partition.* (dataset config); task from
+    cfg.data.task. The index plan is saved to
+    <processed>/<name>/partitions/<tag>_k<clients>_seed<seed>.npz and reused
+    on later runs while the training data and settings are unchanged.
+    """
+    data_cfg = cfg["data"]
+    s = partition_settings(cfg)
+    seed, task = int(cfg["seed"]), str(data_cfg.get("task", "binary"))
+    if task not in TASKS:
+        raise ValueError(f"data.task must be one of {TASKS}, got {task!r}")
+    if data_cfg["name"] == "dummy":
+        return _dummy_partitions(data_cfg, s, seed, task)
+
+    frames, meta = load_processed(cfg, ("train", "test"))
+    train, test = frames["train"], frames["test"]
+    features, cat_col = meta["feature_columns"], meta["attack_cat_column"]
+    strat = train[cat_col].astype(str).to_numpy()            # Dirichlet + local val use attack_cat
+
+    strategy, n_clients = str(s["strategy"]), int(s["num_clients"])
+    dom = s.get("domain") or {}
+    domain_name = str(dom.get("column_prefix", "domain")).rstrip("_")
+    domains = _decode_onehot(train, dom["column_prefix"]) if strategy == "domain" else None
+    common = dict(alpha=float(s["dirichlet_alpha"]), quantity_alpha=float(s["quantity_alpha"]),
+                  min_size=int(s["min_client_size"]), val_frac=float(s["local_val_size"]),
+                  domain_groups=dom.get("groups"), domain_name=domain_name)
+    tag = strategy_tag(strategy, common["alpha"], common["quantity_alpha"], domain_name)
+    path = resolve_path(cfg["paths"]["processed"]) / data_cfg["name"] / "partitions" / \
+        f"{tag}_k{n_clients}_seed{seed}.npz"
+
+    fingerprint = _fingerprint(train)
+    expected = json.loads(json.dumps(plan_params(strategy, **common)))
+    plan, source = None, "created"
+    if s["reuse_saved"] and path.is_file():
+        saved, saved_fp = load_plan(path)
+        if saved_fp == fingerprint and saved.params == expected:
+            plan, source = saved, "loaded"
+        else:
+            log.warning("Saved partition %s does not match the current data/settings; rebuilding",
+                        path.name)
+    if plan is None:
+        plan = make_partition_plan(strategy, strat, n_clients, seed, domains=domains,
+                                   max_tries=int(s["max_resample_tries"]), **common)
+        save_plan(plan, path, fingerprint)
+
+    X = train[features].to_numpy(dtype=np.float32)
+    y, classes, weights = _task_targets(train, meta, task)
+    clients = [ClientData(X[t], y[t], X[v], y[v]) for t, v in zip(plan.train_indices, plan.val_indices)]
+    X_test = test[features].to_numpy(dtype=np.float32)
+    y_test, _, _ = _task_targets(test, meta, task)
+
+    cat_counts = client_class_counts(plan.all_indices, strat, meta["attack_cat_classes"], plan.client_names)
+    metadata = {
+        "dataset": data_cfg["name"], "dummy": False, "task": task,
+        "input_dim": X.shape[1], "num_classes": len(classes), "classes": classes,
+        "class_weights": weights,
+        "class_weights_note": "balanced weights from the whole processed training split (Phase 3)",
+        "feature_names": list(features),
+        "strategy": strategy, "tag": tag, "params": plan.params, "seed": seed,
+        "num_clients": plan.num_clients, "client_names": plan.client_names,
+        "client_sizes": [{"train": len(t), "val": len(v)} for t, v in zip(plan.train_indices, plan.val_indices)],
+        "client_class_counts": _counts_by_class(plan.all_indices, y, len(classes)),
+        "client_attack_cat_counts": cat_counts.to_dict(orient="index"),
+        "skew": label_skew(cat_counts),
+        "draws": plan.draws, "partition_source": source,
+        # forward slashes so the path works for teammates on Linux/macOS too
+        "partition_file": (path.relative_to(PROJECT_ROOT) if path.is_relative_to(PROJECT_ROOT) else path).as_posix(),
+        "train_fingerprint": fingerprint, "n_test": len(y_test),
+    }
+    return Partitions(clients, (X_test, y_test), metadata)
+
+
+def _dummy_partitions(data_cfg: Mapping[str, Any], s: Mapping[str, Any], seed: int, task: str) -> Partitions:
+    """Random, learnable data with the processed dataset's shape (no files).
+
+    Each class has its own random mean vector, so a model can learn and Person
+    B can see the loss fall. Same partition code as the real data.
+    """
+    rng = np.random.default_rng(np.random.SeedSequence([seed, 2026]))
+    names = [str(c) for c in data_cfg["class_names"]]
+    probs = np.asarray(data_cfg["class_probs"], dtype=float)
+    probs = probs / probs.sum()
+    d, sep = int(data_cfg["n_features"]), float(data_cfg.get("class_separation", 1.0))
+    means = rng.normal(0.0, sep, size=(len(names), d))
+
+    def sample(n: int) -> tuple[np.ndarray, np.ndarray]:
+        z = rng.choice(len(names), size=n, p=probs)
+        return (means[z] + rng.normal(size=(n, d))).astype(np.float32), z
+
+    X, z = sample(int(data_cfg["n_train"]))
+    X_test, z_test = sample(int(data_cfg["n_test"]))
+    normal = names.index(data_cfg.get("normal_class", names[0]))
+    if task == "binary":
+        classes, to_y = ["normal", "attack"], (lambda zz: (zz != normal).astype(np.int64))
+    else:
+        classes, to_y = names, (lambda zz: zz.astype(np.int64))
+    y, y_test = to_y(z), to_y(z_test)
+    counts = np.bincount(y, minlength=len(classes))
+    weights = [float(len(y) / (len(classes) * c)) if c else 0.0 for c in counts]  # sklearn "balanced"
+
+    strategy, n_clients = str(s["strategy"]), int(s["num_clients"])
+    strat = np.array(names)[z]
+    n_groups = int((s.get("domain") or {}).get("n_groups", n_clients))
+    plan = make_partition_plan(
+        strategy, strat, n_clients, seed,
+        alpha=float(s["dirichlet_alpha"]), quantity_alpha=float(s["quantity_alpha"]),
+        min_size=int(s["min_client_size"]), max_tries=int(s["max_resample_tries"]),
+        val_frac=float(s["local_val_size"]),
+        domains=rng.integers(0, n_groups, size=len(z)).astype(str) if strategy == "domain" else None,
+        domain_groups={f"group_{g}": [str(g)] for g in range(n_groups)}, domain_name="group",
+    )
+    clients = [ClientData(X[t], y[t], X[v], y[v]) for t, v in zip(plan.train_indices, plan.val_indices)]
+    cat_counts = client_class_counts(plan.all_indices, strat, names, plan.client_names)
+    metadata = {
+        "dataset": "dummy", "dummy": True, "task": task,
+        "warning": "Random synthetic data - for wiring and tests only, never report its results.",
+        "input_dim": d, "num_classes": len(classes), "classes": classes, "class_weights": weights,
+        "class_weights_note": "balanced weights from the dummy training rows",
+        "feature_names": [f"f{i}" for i in range(d)],
+        "strategy": strategy, "tag": plan.tag, "params": plan.params, "seed": seed,
+        "num_clients": plan.num_clients, "client_names": plan.client_names,
+        "client_sizes": [{"train": len(t), "val": len(v)} for t, v in zip(plan.train_indices, plan.val_indices)],
+        "client_class_counts": _counts_by_class(plan.all_indices, y, len(classes)),
+        "client_attack_cat_counts": cat_counts.to_dict(orient="index"),
+        "skew": label_skew(cat_counts),
+        "draws": plan.draws, "partition_source": "generated (dummy, not saved)",
+        "partition_file": None, "n_test": len(y_test),
+    }
+    return Partitions(clients, (X_test, y_test), metadata)

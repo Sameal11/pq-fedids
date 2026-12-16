@@ -40,3 +40,20 @@ preprocess:
   # train row, and test rows equal to a train or val row (nothing is fitted).
   drop_eval_rows_seen_in_train: true
 
+# Phase 4 client partitioning (only train.parquet is split; test.parquet is the
+# global test set). num_clients / strategy / dirichlet_alpha live in the shared
+# configs/default.yaml `partition:` block and take priority over this block.
+partition:
+  min_client_size: 1000        # dirichlet & quantity resample (same seed stream) until every client has this many rows
+  max_resample_tries: 1000
+  local_val_size: 0.1          # each client's local validation share (stratified by attack_cat where possible)
+  quantity_alpha: 0.5          # quantity skew: client sizes ~ Dirichlet(quantity_alpha)
+  domain:                      # PROXY for network segments: UNSW-NB15's partitioned files have no IPs/days left,
+    column_prefix: service_    # so each client = one family of services (decoded from the one-hot columns).
+    groups:                    # Limitation: service is also a model input, so it is constant within a client.
+      no_service: ["-"]
+      web: [http, ssl]
+      dns_infra: [dns, dhcp, snmp, radius]
+      mail: [smtp, pop3]
+      file_remote: [ftp, ftp-data, ssh, irc]
+

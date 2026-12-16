@@ -48,6 +48,8 @@ Shared files (`configs/default.yaml`, `README.md`) change only after asking me.
 - Tests: `pytest -q`
 - Explore raw data (read-only): `python scripts/explore_data.py data=unsw_nb15`
 - Preprocess: `python scripts/preprocess.py data=unsw_nb15`
+- Build all client partitions + reports: `python scripts/make_partitions.py data=unsw_nb15`
+- Person B entry point: `clients, (X_test, y_test), meta = load_partitions(cfg)` (`data=dummy` needs no files)
 - Centralized training: `python scripts/train_centralized.py data=unsw_nb15 model=mlp`
 
 ## Outputs go to
@@ -57,3 +59,4 @@ Shared files (`configs/default.yaml`, `README.md`) change only after asking me.
 - Phase 1: COMPLETED 2026-12-15 — Python 3.11.9 (installed via winget, user scope), `.venv` created, torch 2.15.0+cpu, all requirements + `pip install -e .` installed, `check_env.py` passes all checks.
 - Phase 2: COMPLETED 2026-12-15 — official UNSW-NB15 partitioned CSVs (train 175,341 / test 82,332 rows, 45 cols). `loader.py` (raw loading), `scripts/explore_data.py`, `tests/test_loader.py` (8 pass). Report: `results/reports/unsw_nb15_exploration.md`. Key facts for Phase 3: 0 missing/inf; train has 67,601 duplicate rows ignoring `id`; 4,247 test rows identical to train rows; Worms only 174 rows.
 - Phase 3: COMPLETED 2026-12-15 — `preprocess.py` (clean → rules A/B/C → stratified 72/8/20 split, seed 42 → `TabularPreprocessor` fitted on train only → class weights). 257,673 raw → 153,269 cleaned → train 110,353 / val 12,190 / test 30,513, 65 float32 features. Outputs in `data/processed/unsw_nb15/` (+ `metadata.json` with class weights), report `results/reports/unsw_nb15_preprocessing.json`. 23 tests pass. Choices kept after review: drop/clip columns before dedup; proto threshold 0.1% of cleaned train; val/test rows whose model input equals a train row are dropped (72 val, 141 test); rule C tie-break = rarer class wins (Worms 171 rows kept).
+- Phase 4: COMPLETED 2026-12-17 — `partition.py` (IID, Dirichlet on attack_cat with min client size 1,000 + seeded redraws, domain = service families as a network-segment proxy, quantity skew Dir(0.5)) and `load_partitions(cfg)` in `loader.py` (splits train.parquet only; 10% local val per client; task from `data.task`; `data=dummy` option). Index plans in `data/processed/unsw_nb15/partitions/*.npz`, reused while the train fingerprint and settings match. Mean TVD: IID 0.006, α10 0.063, α0.5 0.266, α0.1 0.469, domain 0.309, quantity 0.007 (size CV 1.157). Reports `results/reports/unsw_nb15_partitions*`, heatmaps `results/figures/unsw_nb15_partition_*.png`. 61 tests pass. New partition settings live in `configs/data/*.yaml` (`data.partition`); shared `default.yaml` untouched.
