@@ -33,6 +33,11 @@ import numpy as np
 import pandas as pd
 from omegaconf import DictConfig, OmegaConf
 
+from pq_fedids.data.class_weights import (
+    balanced_class_weights_from_labels,
+    cap_class_weights,
+    max_class_weight_from_cfg,
+)
 from pq_fedids.data.partition import (
     client_class_counts,
     label_skew,
@@ -309,8 +314,9 @@ def load_partitions(cfg: Mapping[str, Any]) -> Partitions:
     seed, task = int(cfg["seed"]), str(data_cfg.get("task", "binary"))
     if task not in TASKS:
         raise ValueError(f"data.task must be one of {TASKS}, got {task!r}")
+    max_weight = max_class_weight_from_cfg(cfg)
     if data_cfg["name"] == "dummy":
-        return _dummy_partitions(data_cfg, s, seed, task)
+        return _dummy_partitions(data_cfg, s, seed, task, max_weight)
 
     frames, meta = load_processed(cfg, ("train", "test"))
     train, test = frames["train"], frames["test"]
@@ -344,7 +350,8 @@ def load_partitions(cfg: Mapping[str, Any]) -> Partitions:
         save_plan(plan, path, fingerprint)
 
     X = train[features].to_numpy(dtype=np.float32)
-    y, classes, weights = _task_targets(train, meta, task)
+    y, classes, raw_weights = _task_targets(train, meta, task)
+    weights = cap_class_weights(raw_weights, max_weight)
     clients = [ClientData(X[t], y[t], X[v], y[v]) for t, v in zip(plan.train_indices, plan.val_indices)]
     X_test = test[features].to_numpy(dtype=np.float32)
     y_test, _, _ = _task_targets(test, meta, task)
@@ -353,8 +360,10 @@ def load_partitions(cfg: Mapping[str, Any]) -> Partitions:
     metadata = {
         "dataset": data_cfg["name"], "dummy": False, "task": task,
         "input_dim": X.shape[1], "num_classes": len(classes), "classes": classes,
-        "class_weights": weights,
-        "class_weights_note": "balanced weights from the whole processed training split (Phase 3)",
+        "class_weights": weights, "class_weights_raw": raw_weights, "max_class_weight": max_weight,
+        "class_weights_note": ("GLOBAL balanced weights from the pooled training split (Phase 3), capped at "
+                               "max_class_weight and normalised to mean 1: for the centralized baseline only. "
+                               "FL clients use local_class_weights(y_train, num_classes, max_class_weight)."),
         "feature_names": list(features),
         "strategy": strategy, "tag": tag, "params": plan.params, "seed": seed,
         "num_clients": plan.num_clients, "client_names": plan.client_names,
@@ -370,7 +379,8 @@ def load_partitions(cfg: Mapping[str, Any]) -> Partitions:
     return Partitions(clients, (X_test, y_test), metadata)
 
 
-def _dummy_partitions(data_cfg: Mapping[str, Any], s: Mapping[str, Any], seed: int, task: str) -> Partitions:
+def _dummy_partitions(data_cfg: Mapping[str, Any], s: Mapping[str, Any], seed: int, task: str,
+                      max_weight: float | None) -> Partitions:
     """Random, learnable data with the processed dataset's shape (no files).
 
     Each class has its own random mean vector, so a model can learn and Person
@@ -395,8 +405,8 @@ def _dummy_partitions(data_cfg: Mapping[str, Any], s: Mapping[str, Any], seed: i
     else:
         classes, to_y = names, (lambda zz: zz.astype(np.int64))
     y, y_test = to_y(z), to_y(z_test)
-    counts = np.bincount(y, minlength=len(classes))
-    weights = [float(len(y) / (len(classes) * c)) if c else 0.0 for c in counts]  # sklearn "balanced"
+    raw_weights = balanced_class_weights_from_labels(y, len(classes)).tolist()   # sklearn "balanced"
+    weights = cap_class_weights(raw_weights, max_weight)
 
     strategy, n_clients = str(s["strategy"]), int(s["num_clients"])
     strat = np.array(names)[z]
@@ -414,8 +424,10 @@ def _dummy_partitions(data_cfg: Mapping[str, Any], s: Mapping[str, Any], seed: i
     metadata = {
         "dataset": "dummy", "dummy": True, "task": task,
         "warning": "Random synthetic data - for wiring and tests only, never report its results.",
-        "input_dim": d, "num_classes": len(classes), "classes": classes, "class_weights": weights,
-        "class_weights_note": "balanced weights from the dummy training rows",
+        "input_dim": d, "num_classes": len(classes), "classes": classes,
+        "class_weights": weights, "class_weights_raw": raw_weights, "max_class_weight": max_weight,
+        "class_weights_note": ("GLOBAL balanced weights from the dummy training rows, capped and normalised: "
+                               "centralized only; FL clients use local_class_weights()."),
         "feature_names": [f"f{i}" for i in range(d)],
         "strategy": strategy, "tag": plan.tag, "params": plan.params, "seed": seed,
         "num_clients": plan.num_clients, "client_names": plan.client_names,

@@ -8,8 +8,9 @@ work for binary (2 logits) and multiclass models alike.
     loss_fn = build_loss(cfg, class_weights=meta["class_weights"])
     loss = loss_fn(model(X), y)
 
-Class weights come from the TRAINING split only (Phase 3), never from
-validation or test data.
+Class weights come from training labels only, never from validation or test
+data, and are capped at model.loss.max_class_weight then normalised (see
+pq_fedids.data.class_weights).
 """
 
 from __future__ import annotations
@@ -59,9 +60,10 @@ class FocalLoss(nn.Module):
 def build_loss(cfg: Mapping[str, Any], class_weights: Sequence[float] | None = None) -> nn.Module:
     """Loss from cfg.model.loss: {name, use_class_weights, focal_gamma}.
 
-    class_weights: one weight per class in class-index order, e.g.
-    meta["class_weights"] from load_partitions(cfg). Ignored when
-    use_class_weights is false.
+    class_weights: one weight per class in class-index order, used AS GIVEN
+    (already capped and normalised). FL clients: local_class_weights(y_train,
+    num_classes, meta["max_class_weight"]); centralized baseline:
+    meta["class_weights"]. Ignored when use_class_weights is false.
     """
     loss_cfg = dict(cfg["model"].get("loss") or {})
     name = str(loss_cfg.get("name", "cross_entropy"))

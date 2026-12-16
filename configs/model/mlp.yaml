@@ -9,5 +9,7 @@ norm: none                    # none | layernorm. Never batchnorm: its running s
 
 loss:
   name: cross_entropy         # cross_entropy | focal
-  use_class_weights: true     # balanced weights from the training split (meta["class_weights"])
+  use_class_weights: true     # balanced weights: local_class_weights(y_train) in FL, meta["class_weights"] centralized
+  max_class_weight: 50.0      # cap on the balanced weight (1 = class at average frequency), applied before
+                              # normalising to mean 1 over present classes; null = no cap (still normalised)
   focal_gamma: 2.0            # focal only; 0 makes focal identical to weighted cross-entropy
