@@ -224,6 +224,28 @@ def load_processed(cfg: Mapping[str, Any], splits: tuple[str, ...] = ("train", "
     return frames, meta
 
 
+def dataset_dims(cfg: Mapping[str, Any]) -> dict[str, Any]:
+    """input_dim, num_classes and class names for cfg.data (and cfg.data.task),
+    without loading any data: the dummy config, or the processed metadata.json.
+    build_model(cfg) uses this so a model always matches its data."""
+    data_cfg = cfg["data"]
+    task = str(data_cfg.get("task", "binary"))
+    if task not in TASKS:
+        raise ValueError(f"data.task must be one of {TASKS}, got {task!r}")
+    if data_cfg["name"] == "dummy":
+        input_dim = int(data_cfg["n_features"])
+        multiclass = [str(c) for c in data_cfg["class_names"]]
+    else:
+        meta_path = resolve_path(cfg["paths"]["processed"]) / data_cfg["name"] / "metadata.json"
+        if not meta_path.is_file():
+            raise FileNotFoundError(f"{meta_path} not found. Run: python scripts/preprocess.py "
+                                    f"data={data_cfg['name']} (or use data=dummy)")
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        input_dim, multiclass = len(meta["feature_columns"]), list(meta["attack_cat_classes"])
+    classes = ["normal", "attack"] if task == "binary" else multiclass
+    return {"input_dim": input_dim, "num_classes": len(classes), "classes": classes, "task": task}
+
+
 def _task_targets(df: pd.DataFrame, meta: Mapping[str, Any], task: str
                   ) -> tuple[np.ndarray, list[str], list[float]]:
     """Targets as int64 class indices, the class names in index order and the

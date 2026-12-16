@@ -1,4 +1,13 @@
-# MLP settings (implemented in Phase 5). 3 to 4 dense layers per the guide.
+# MLP settings (Phase 5). Guide Section 6: 3 to 4 dense layers, first baseline.
+# input_dim and num_classes are NOT set here: build_model(cfg) reads them from
+# the processed metadata (or the dummy config) so they always match the data.
 name: mlp
-hidden_dims: [256, 128, 64]
+hidden_dims: [256, 128, 64]   # 3 hidden + 1 output layer = 4 dense layers
 dropout: 0.2
+norm: none                    # none | layernorm. Never batchnorm: its running statistics
+                              # average badly under FedAvg with non-IID clients (see mlp.py).
+
+loss:
+  name: cross_entropy         # cross_entropy | focal
+  use_class_weights: true     # balanced weights from the training split (meta["class_weights"])
+  focal_gamma: 2.0            # focal only; 0 makes focal identical to weighted cross-entropy
