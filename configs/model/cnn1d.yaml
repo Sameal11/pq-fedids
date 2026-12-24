@@ -1,0 +1,27 @@
+# 1D-CNN settings (Phase 8). Guide Section 6: "1D-CNN: local patterns across features".
+# The 65 processed features are read as one 1-channel sequence. input_dim and num_classes
+# come from the data (build_model), exactly like the MLP. A federated model: model=cnn1d works
+# in build_model() / get_weights() / set_weights() for Person B.
+name: cnn1d
+channels: [32, 64, 96]        # 3 conv blocks: Conv1d -> ReLU -> Dropout -> (MaxPool1d)
+kernel_sizes: [5, 5, 3]       # odd, "same" padding
+pool_sizes: [2, 2, 1]         # MaxPool1d after blocks 1 and 2: length 65 -> 32 -> 16 (about half the CPU time)
+global_pool: avgmax           # avg | max | avgmax (mean and max over positions, concatenated)
+head_dim: 144                 # dense head: 192 -> 144 -> num_classes
+dropout: 0.2
+# Size: 57,106 parameters (binary) / 58,266 (multiclass), within 2% of the MLP (58,178 / 58,698).
+# No BatchNorm (running statistics average badly under FedAvg with non-IID clients; see mlp.py).
+
+loss:                         # SAME defaults as the MLP (inherited, not re-tuned for the CNN):
+  name: cross_entropy         # binary weighted, multiclass unweighted - chosen on the MLP in Phase 6
+  use_class_weights:          # (val macro F1, then the Phase 7 tie rule: lower val FPR among ties)
+    binary: true
+    multiclass: false
+  max_class_weight: 50.0
+  focal_gamma: 2.0
+
+centralized:                  # same schedule as the MLP (scripts/train_centralized.py)
+  max_epochs: 50
+  patience: 5
+  monitor: f1_macro
+  min_delta: 0.0

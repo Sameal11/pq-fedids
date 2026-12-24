@@ -98,8 +98,10 @@ def test_invalid_settings_rejected(kwargs, match):
 
 
 def test_unknown_or_planned_model_name():
-    with pytest.raises(ValueError, match="Phase 8"):
-        build_model(compose_cfg("data=dummy", "model.name=cnn1d"))
+    with pytest.raises(ValueError, match="Phase 9"):
+        build_model(compose_cfg("data=dummy", "model.name=autoencoder"))
+    with pytest.raises(ValueError, match="not implemented"):
+        build_model(compose_cfg("data=dummy", "model.name=transformer"))
 
 
 # ------------------------------------------------------------- seeding
