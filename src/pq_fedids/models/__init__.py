@@ -44,6 +44,8 @@ MODEL_REGISTRY: dict[str, Callable[[Mapping[str, Any], int, int], nn.Module]] = 
     "mlp": _build_mlp,
 }
 PLANNED = {"cnn1d": "Phase 8", "autoencoder": "Phase 9"}
+# Centralized-only baselines: not PyTorch models, so never built here (FL needs nn.Module).
+CENTRALIZED_ONLY = {"xgboost": "pq_fedids.models.xgb_baseline (scripts/train_centralized.py model=xgboost)"}
 
 
 def build_model(cfg: Mapping[str, Any], seed: int | None = None) -> nn.Module:
@@ -54,6 +56,9 @@ def build_model(cfg: Mapping[str, Any], seed: int | None = None) -> nn.Module:
         seed: overrides cfg.seed for weight initialisation.
     """
     name = str(cfg["model"]["name"])
+    if name in CENTRALIZED_ONLY:
+        raise ValueError(f"model={name} is a centralized baseline, not a PyTorch model, so build_model() "
+                         f"does not build it (federated code needs nn.Module). Use {CENTRALIZED_ONLY[name]}.")
     if name not in MODEL_REGISTRY:
         when = f" (planned for {PLANNED[name]})" if name in PLANNED else ""
         raise ValueError(f"Model {name!r} is not implemented yet{when}. Available: {sorted(MODEL_REGISTRY)}")

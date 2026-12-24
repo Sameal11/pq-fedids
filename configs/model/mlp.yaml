@@ -18,6 +18,10 @@ loss:
   # Weighted multiclass flagged ~28% of normal flows as attacks (mostly Fuzzers): Normal's weight is
   # tiny next to every attack class. Binary keeps weights: its two weights are close (0.89 / 1.11).
   # Weighted multiclass stays available as an ablation: model.loss.use_class_weights.multiclass=true
+  # Phase 7 added a tie rule for all models (scripts/compare_centralized.py; added after the XGBoost
+  # multiclass near-tie): settings within one std of the best val macro F1 tie, lowest val FPR wins.
+  # Re-checked here: focal (0.6198) ties with CE (0.6273 ± 0.0082) but has higher val FPR
+  # (0.0705 vs 0.0528), so CE without weights stays the multiclass default.
   use_class_weights:
     binary: true
     multiclass: false

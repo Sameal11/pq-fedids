@@ -1,0 +1,33 @@
+# XGBoost settings (Phase 7). Guide Section 6: "Random forest or XGBoost - centralized
+# baseline. Strong on tabular data but not natural to train federated".
+# CENTRALIZED ONLY: build_model() refuses model=xgboost (Person B's FL code needs PyTorch
+# models). Used by scripts/train_centralized.py model=xgboost via pq_fedids.models.xgb_baseline.
+# Same processed train / val / test as the MLP; num_classes comes from the data.
+name: xgboost
+tree_method: hist
+n_estimators: 1000            # upper limit on boosting rounds (trees per class for multiclass)
+early_stopping_rounds: 50     # stop after 50 rounds without a better VALIDATION MACRO F1 (same criterion as the MLP)
+learning_rate: 0.1
+max_depth: 6
+subsample: 0.8                # row sampling per tree    } these two make the seed matter
+colsample_bytree: 0.8         # column sampling per tree }
+min_child_weight: 1.0         # XGBoost defaults, written out so they are saved with every run
+reg_lambda: 1.0
+n_jobs: -1                    # all CPU cores (hist on CPU is deterministic for a fixed seed)
+
+loss:
+  # Sample weights per task: row i gets the capped global class weight of its label,
+  # then all row weights are rescaled to mean 1 (see xgb_baseline.py for why).
+  # Chosen on VALIDATION data with the selection rule in scripts/compare_centralized.py
+  # (Phase 7, UNSW-NB15, seeds 42-46; results/reports/centralized_xgboost_unsw_nb15_<task>_comparison.md):
+  #   highest mean val macro F1; settings within one std of it are ties; among ties, lowest mean val FPR.
+  # The TIE RULE WAS ADDED AFTER SEEING THE XGBOOST MULTICLASS NEAR-TIE (2026-12-24): by macro F1 alone,
+  # weighted won (0.7072 ± 0.0136 vs 0.7056 ± 0.0079; paired over seeds p = 0.86) with val FPR
+  # 0.186 ± 0.019 vs 0.051 ± 0.002. It is therefore not a pre-registered rule; it now applies to every model.
+  #   binary:     no weights 0.9210 ± 0.0017 (val FPR 0.061) vs weights 0.9204 ± 0.0011 (0.076) -> no weights
+  #   multiclass: weights 0.7072 ± 0.0136 (val FPR 0.186) vs no weights 0.7056 ± 0.0079 (0.051) -> no weights (tie rule)
+  # Weighted runs stay available as an ablation: model.loss.use_class_weights=true
+  use_class_weights:
+    binary: false
+    multiclass: false
+  max_class_weight: 50.0      # same cap as the MLP (only used when weights are on)
