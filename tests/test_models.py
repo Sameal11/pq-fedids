@@ -198,7 +198,34 @@ def test_focal_down_weights_easy_examples():
 def test_build_loss_options():
     assert isinstance(build_loss(compose_cfg("data=dummy", "model.loss.name=focal"), [1.0, 1.0]), FocalLoss)
     assert build_loss(compose_cfg("data=dummy", "model.loss.use_class_weights=false")).weight is None
-    with pytest.raises(ValueError, match="no class_weights"):
-        build_loss(compose_cfg("data=dummy"))
+    with pytest.raises(ValueError, match="none were given"):
+        build_loss(compose_cfg("data=dummy"))                  # binary: weights on by default
     with pytest.raises(ValueError, match="model.loss.name"):
         build_loss(compose_cfg("data=dummy", "model.loss.name=hinge"), [1.0, 1.0])
+
+
+def test_class_weights_default_per_task():
+    """Default (mlp.yaml): binary weighted, multiclass unweighted (chosen on val macro F1, Phase 6)."""
+    from pq_fedids.models import class_weights_enabled
+    w2, w10 = [0.9, 1.1], [1.0] * 10
+    binary, multi = compose_cfg("data=dummy"), compose_cfg("data=dummy", "data.task=multiclass")
+    assert class_weights_enabled(binary) and not class_weights_enabled(multi)
+    assert torch.equal(build_loss(binary, w2).weight, torch.tensor(w2))
+    assert build_loss(multi, w10).weight is None               # weights given but ignored
+    assert build_loss(multi).weight is None                    # and not required
+    # ablation switches
+    on = compose_cfg("data=dummy", "data.task=multiclass", "model.loss.use_class_weights.multiclass=true")
+    assert torch.equal(build_loss(on, w10).weight, torch.tensor(w10))
+    off = compose_cfg("data=dummy", "model.loss.use_class_weights=false")   # plain bool: every task
+    assert not class_weights_enabled(off)
+    assert class_weights_enabled(compose_cfg("data=dummy", "data.task=multiclass", "model.loss.use_class_weights=true"))
+
+
+def test_class_weights_setting_is_validated():
+    from pq_fedids.models import class_weights_enabled
+    cfg = {"model": {"loss": {"use_class_weights": {"binary": True}}}, "data": {"task": "multiclass"}}
+    with pytest.raises(ValueError, match="no entry for task 'multiclass'"):
+        class_weights_enabled(cfg)
+    with pytest.raises(ValueError, match="true/false"):
+        class_weights_enabled({"model": {"loss": {"use_class_weights": "yes"}}, "data": {"task": "binary"}})
+    assert class_weights_enabled({"model": {}, "data": {}})     # no setting: weighted (old behaviour)

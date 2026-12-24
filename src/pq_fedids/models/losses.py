@@ -8,7 +8,7 @@ work for binary (2 logits) and multiclass models alike.
     loss_fn = build_loss(cfg, class_weights=meta["class_weights"])
     loss = loss_fn(model(X), y)
 
-Class weights come from training labels only, never from validation or test
+Class weights (on for binary, off for multiclass by default) come from training labels only, never from validation or test
 data, and are capped at model.loss.max_class_weight then normalised (see
 pq_fedids.data.class_weights).
 """
@@ -57,23 +57,43 @@ class FocalLoss(nn.Module):
         return loss.sum() / w.sum()
 
 
+def class_weights_enabled(cfg: Mapping[str, Any]) -> bool:
+    """Whether cfg.model.loss.use_class_weights is on for cfg.data.task.
+
+    The setting is either one bool for every task, or a per-task mapping
+    such as {binary: true, multiclass: false} (the default in mlp.yaml).
+    """
+    flag = (cfg["model"].get("loss") or {}).get("use_class_weights", True)
+    if isinstance(flag, Mapping):
+        task = str(cfg["data"].get("task", "binary"))
+        if task not in flag:
+            raise ValueError(f"model.loss.use_class_weights has no entry for task {task!r}: {dict(flag)}")
+        flag = flag[task]
+    if not isinstance(flag, bool):
+        raise ValueError(f"model.loss.use_class_weights must be true/false or a per-task mapping, got {flag!r}")
+    return flag
+
+
 def build_loss(cfg: Mapping[str, Any], class_weights: Sequence[float] | None = None) -> nn.Module:
     """Loss from cfg.model.loss: {name, use_class_weights, focal_gamma}.
 
     class_weights: one weight per class in class-index order, used AS GIVEN
     (already capped and normalised). FL clients: local_class_weights(y_train,
     num_classes, meta["max_class_weight"]); centralized baseline:
-    meta["class_weights"]. Ignored when use_class_weights is false.
+    meta["class_weights"]. Ignored (unweighted loss) when class weights are
+    off for cfg.data.task - see class_weights_enabled(); by default they are
+    on for binary and off for multiclass.
     """
     loss_cfg = dict(cfg["model"].get("loss") or {})
     name = str(loss_cfg.get("name", "cross_entropy"))
     if name not in LOSSES:
         raise ValueError(f"model.loss.name must be one of {LOSSES}, got {name!r}")
     weight = None
-    if loss_cfg.get("use_class_weights", True):
+    if class_weights_enabled(cfg):
         if class_weights is None:
-            raise ValueError("use_class_weights is true but no class_weights were given "
-                             "(pass meta['class_weights'] or set model.loss.use_class_weights=false)")
+            raise ValueError("class weights are on for this task but none were given (pass "
+                             "meta['class_weights'] / local_class_weights(...), or set "
+                             "model.loss.use_class_weights=false)")
         weight = torch.tensor(list(class_weights), dtype=torch.float32)
     if name == "focal":
         return FocalLoss(gamma=float(loss_cfg.get("focal_gamma", 2.0)), weight=weight)

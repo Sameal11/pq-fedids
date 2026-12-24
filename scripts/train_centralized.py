@@ -5,7 +5,8 @@ bound" that the federated runs are compared against.
 
 What one run does:
   1. set_seed(cfg.seed); load Phase 3's train / val / test for cfg.data.task
-  2. build_model(cfg) + weighted cross-entropy (global class weights, capped)
+  2. build_model(cfg) + cross-entropy, class-weighted per model.loss.use_class_weights
+     (default: binary weighted with the capped global weights, multiclass unweighted)
      + Adam (cfg.training.lr, cfg.training.batch_size)
   3. up to model.centralized.max_epochs epochs; after each, score the
      VALIDATION split; keep the best epoch by val macro F1 (saved to disk at
@@ -48,7 +49,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from pq_fedids.data.loader import PROJECT_ROOT, load_centralized, resolve_path
 from pq_fedids.evaluation.metrics import SCALAR_KEYS, MissingClassWarning, compute_metrics, to_jsonable
-from pq_fedids.models import build_loss, build_model, model_size_report
+from pq_fedids.models import build_loss, build_model, class_weights_enabled, model_size_report
 from pq_fedids.models.training import (
     EarlyStopping,
     build_optimizer,
@@ -144,13 +145,14 @@ def _run(cfg, s, seed, task, group_dir, run_dir) -> dict[str, Any]:
     model = build_model(cfg)
     if model.classes != classes:
         raise RuntimeError(f"model classes {model.classes} do not match the data classes {classes}")
-    loss_fn = build_loss(cfg, meta["class_weights"] if cfg.model.loss.get("use_class_weights", True) else None)
+    weighted = class_weights_enabled(cfg)
+    loss_fn = build_loss(cfg, meta["class_weights"] if weighted else None)
     optimizer = build_optimizer(cfg, model)
     batch_size = int(cfg.training.batch_size)
     shuffle_gen = torch.Generator().manual_seed(seed)
     log.info("model=%s params=%d | loss=%s class_weights=%s | optimizer=%s lr=%g batch=%d | %s",
              cfg.model.name, model_size_report(model)["n_parameters"], cfg.model.loss.name,
-             [round(w, 4) for w in meta["class_weights"]], cfg.training.optimizer, cfg.training.lr,
+             [round(w, 4) for w in meta["class_weights"]] if weighted else "off", cfg.training.optimizer, cfg.training.lr,
              batch_size, s)
 
     mode = "min" if s["monitor"] in LOWER_IS_BETTER else "max"
@@ -205,6 +207,7 @@ def _run(cfg, s, seed, task, group_dir, run_dir) -> dict[str, Any]:
         "finished_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "dummy_data": bool(meta.get("dummy")),
         "data": {k: meta[k] for k in ("rows", "input_dim", "num_classes", "classes", "train_fingerprint")},
+        "class_weights_used": weighted,
         "class_weights": meta["class_weights"], "class_weights_raw": meta["class_weights_raw"],
         "max_class_weight": meta["max_class_weight"],
         "settings": s, "epochs_run": len(rows), "best_epoch": stopper.best_epoch,

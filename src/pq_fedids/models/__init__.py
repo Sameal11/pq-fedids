@@ -25,12 +25,12 @@ from torch import nn
 
 from pq_fedids.data.class_weights import cap_class_weights, local_class_weights
 from pq_fedids.data.loader import dataset_dims
-from pq_fedids.models.losses import FocalLoss, build_loss
+from pq_fedids.models.losses import FocalLoss, build_loss, class_weights_enabled
 from pq_fedids.models.mlp import MLP
 from pq_fedids.models.weights import get_weights, model_size_report, set_weights
 
 __all__ = ["build_model", "get_weights", "set_weights", "build_loss", "local_class_weights",
-           "cap_class_weights", "FocalLoss", "MLP", "model_size_report", "MODEL_REGISTRY"]
+           "cap_class_weights", "class_weights_enabled", "FocalLoss", "MLP", "model_size_report", "MODEL_REGISTRY"]
 
 
 def _build_mlp(model_cfg: Mapping[str, Any], input_dim: int, num_classes: int) -> nn.Module:

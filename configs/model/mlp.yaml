@@ -9,7 +9,18 @@ norm: none                    # none | layernorm. Never batchnorm: its running s
 
 loss:
   name: cross_entropy         # cross_entropy | focal
-  use_class_weights: true     # balanced weights: local_class_weights(y_train) in FL, meta["class_weights"] centralized
+  # Class weights per task (a plain true/false applies to both tasks).
+  # Weighted = balanced weights: local_class_weights(y_train) in FL, meta["class_weights"] centralized.
+  # multiclass: false was CHOSEN ON MEAN VALIDATION MACRO F1 (Phase 6 loss ablation, centralized MLP,
+  # UNSW-NB15, seeds 42-46; results/reports/centralized_mlp_unsw_nb15_multiclass_comparison.md):
+  #   CE no weights 0.6273 ± 0.0082 | focal g=2 no weights 0.6198 ± 0.0053 |
+  #   weighted CE cap 10 0.5611 ± 0.0164 | weighted CE cap 50 0.5221 ± 0.0121.
+  # Weighted multiclass flagged ~28% of normal flows as attacks (mostly Fuzzers): Normal's weight is
+  # tiny next to every attack class. Binary keeps weights: its two weights are close (0.89 / 1.11).
+  # Weighted multiclass stays available as an ablation: model.loss.use_class_weights.multiclass=true
+  use_class_weights:
+    binary: true
+    multiclass: false
   max_class_weight: 50.0      # cap on the balanced weight (1 = class at average frequency), applied before
                               # normalising to mean 1 over present classes; null = no cap (still normalised)
   focal_gamma: 2.0            # focal only; 0 makes focal identical to weighted cross-entropy
