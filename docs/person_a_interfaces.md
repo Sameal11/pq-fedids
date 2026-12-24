@@ -2,17 +2,18 @@
 
 **For:** Person B (federated learning and attacks)
 **From:** Person A (data and models)
-**Code version:** branch `person-a`, `761b934` (Phase 6 plus the per-task class-weight default: multiclass unweighted), 2026-12-24
+**Code version:** branch `person-a`, `90be02c` (Phase 8: MLP and 1D-CNN in `build_model`; XGBoost baseline centralized only), 2026-12-24
 
 | Interface | Status |
 |---|---|
 | `load_partitions(cfg)`, including `data=dummy` | Completed and tested |
-| `build_model(cfg)` (MLP) | Completed and tested |
+| `build_model(cfg)` with `model=mlp` (default) or `model=cnn1d` | Completed and tested (MLP Phase 5, 1D-CNN Phase 8) |
 | `get_weights(model)` / `set_weights(model, weights)` | Completed and tested |
 | `build_loss(cfg, class_weights)` | Completed and tested |
 | `local_class_weights(y, num_classes, max_weight)` | Completed and tested |
 | `evaluate(model, X, y)` | Completed and tested (Phase 6); result plots follow in Phase 10 |
-| `model=cnn1d`, `model=autoencoder` | Pending (Phases 8 and 9) |
+| `model=xgboost` | Centralized baseline only (Phase 7). **Not** available from `build_model`, see Section 4 |
+| `model=autoencoder` | Pending (Phase 9) |
 
 The signatures above are the contract agreed in guide Section 13. They will not change without telling you.
 
@@ -40,7 +41,7 @@ All of these are normal Hydra overrides, for example `python your_script.py data
 | `partition.num_clients` | any number ≥ 1. **`domain` always has 5** (one per service group) | 5 |
 | `partition.dirichlet_alpha` | 0.1 (very skewed), 0.5, 10 (close to IID) | 0.5 |
 | `seed` | int | 42 |
-| `model` | `mlp` | `mlp` |
+| `model` | `mlp`, `cnn1d` (`xgboost` is centralized only, not for FL) | `mlp` |
 | `model.loss.name` | `cross_entropy`, `focal` | `cross_entropy` |
 | `model.loss.use_class_weights` | per task, or one `true`/`false` for both tasks | binary `true`, **multiclass `false`** (see Section 6) |
 | `model.loss.max_class_weight` | a number > 0, or `null` for no cap (only used when weights are on) | 50 |
@@ -118,25 +119,60 @@ model = build_model(cfg)      # nn.Module, sized from the data config and data.t
 ```
 
 - **Sizing:** `input_dim` and `num_classes` come from the processed `metadata.json`, or from the dummy config, so the model always matches `load_partitions`. The model exposes `model.input_dim`, `model.num_classes`, `model.classes` and `model.task`.
-- **Architecture:** 65 → 256 → 128 → 64 → `num_classes`, with ReLU and dropout 0.2. There's no BatchNorm, so there are no running statistics (buffers) to average.
+- **Choosing the model:** `model=mlp` (default) or `model=cnn1d`. Both take the same `(batch, 65)` float32 input from `load_partitions`, so nothing else in your code changes.
+- **MLP architecture:** 65 → 256 → 128 → 64 → `num_classes`, with ReLU and dropout 0.2.
+- **1D-CNN architecture:** the 65 features are read as a 1-channel sequence of length 65 (the model adds the channel dimension itself). Three Conv1d blocks with 32, 64 and 96 channels (kernels 5, 5, 3, same padding), each with ReLU and dropout 0.2, and max pooling by 2 after the first two (65 → 32 → 16). Then global average and max pooling (192 values), and a head 192 → 144 → `num_classes`. The CNN is sized to stay close to the MLP, so update sizes and PQ overhead are comparable (Section 5).
+- **No BatchNorm in either model,** so there are no running statistics (buffers) to average.
 - **Output:** raw **logits** of shape `(batch, num_classes)`, even for binary. Get predictions with `logits.argmax(1)` and the attack probability with `logits.softmax(1)[:, 1]`.
 - **Mode:** call `model.train()` for local training and `model.eval()` for evaluation, because of dropout.
 - **Initial weights:** the same `cfg.seed` gives identical starting weights, and the caller's global random state isn't changed. Still, build the global model **once on the server** and send its weights. Clients should start from `set_weights`, not from their own initialisation.
-- **Binary and multiclass models don't mix.** Their weights aren't interchangeable, and `set_weights` raises an error that names `head.weight`.
+- **Binary and multiclass models don't mix.** Their weights aren't interchangeable, and `set_weights` raises an error that names the head layer. The same goes for MLP and CNN weights: every client and the server must use the same `model=`.
+
+### XGBoost is centralized only
+
+XGBoost (Phase 7) is a centralized baseline, not a PyTorch model. Its trees can't be averaged with FedAvg, so it is **not** in `build_model`, and `pq_fedids.models` never imports it. `build_model` with `model=xgboost` raises:
+
+```
+ValueError: model=xgboost is a centralized baseline, not a PyTorch model, so build_model() does not build it (federated code needs nn.Module). Use pq_fedids.models.xgb_baseline (scripts/train_centralized.py model=xgboost).
+```
+
+Use it only as a reference point for what a strong centralized model reaches on the same data.
+
+### Centralized reference numbers
+
+These are the centralized baselines to compare federated runs against. They use the same processed UNSW-NB15 data and the same global test set as `load_partitions`. Each model uses its default loss. Values are the test mean ± std over seeds 42–46, and each default was chosen on validation data only.
+
+| Model | Binary macro F1 | Binary FPR | Multiclass macro F1 | Multiclass FPR |
+|---|---|---|---|---|
+| MLP | 0.9045 ± 0.0027 | 0.0848 ± 0.0045 | 0.6123 ± 0.0116 | 0.0512 ± 0.0071 |
+| 1D-CNN | 0.9007 ± 0.0026 | 0.0821 ± 0.0057 | 0.5823 ± 0.0156 | 0.0560 ± 0.0056 |
+| XGBoost (centralized only) | 0.9188 ± 0.0003 | 0.0632 ± 0.0005 | 0.7046 ± 0.0045 | 0.0526 ± 0.0007 |
+
+The CNN is close to the MLP on binary but clearly behind on multiclass. Its weakest classes are DoS (F1 0.28), Shellcode (0.54) and Worms (0.19). The feature columns have no natural order, so the convolution's "neighbouring features" carry no real meaning here, and the CNN's loss settings were copied from the MLP, not tuned for it.
 
 ## 5. `get_weights(model)` / `set_weights(model, weights)`
 
 ```python
 from pq_fedids.models import get_weights, set_weights
 
-weights = get_weights(model)        # list[np.ndarray], 8 float32 arrays, state_dict order
+weights = get_weights(model)        # list[np.ndarray] of float32, state_dict order (MLP 8 arrays, CNN 10)
 set_weights(model, weights)         # checks the count and every shape before loading
 ```
 
-- **Order:** `features.0.weight (256, 65)`, `features.0.bias`, `features.3.weight (128, 256)`, `features.3.bias`, `features.6.weight (64, 128)`, `features.6.bias`, `head.weight (C, 64)`, `head.bias (C,)`.
+- **MLP order** (8 arrays): `features.0.weight (256, 65)`, `features.0.bias`, `features.3.weight (128, 256)`, `features.3.bias`, `features.6.weight (64, 128)`, `features.6.bias`, `head.weight (C, 64)`, `head.bias (C,)`.
 - **Copies:** `get_weights` returns **copies**, so training the model afterwards doesn't change arrays you've already sent.
 - **Flower mapping:** `NumPyClient.get_parameters` returns `get_weights(model)`; `fit` and `evaluate` start with `set_weights(model, parameters)`.
-- **Update size** (measured and checked against `flwr.common.ndarrays_to_parameters`): binary 58,178 parameters = **233,736 B** per update; multiclass 58,698 = **235,816 B**. This is the plaintext Person C encrypts and signs. The full report is from `python scripts/model_summary.py data=unsw_nb15 model=mlp`.
+- **1D-CNN order** (10 arrays): `features.0.weight (32, 1, 5)`, `features.0.bias`, `features.4.weight (64, 32, 5)`, `features.4.bias`, `features.8.weight (96, 64, 3)`, `features.8.bias`, `head.0.weight (144, 192)`, `head.0.bias`, `head.3.weight (C, 144)`, `head.3.bias (C,)`.
+- **Update size** (measured and checked against `flwr.common.ndarrays_to_parameters`). This is the plaintext Person C encrypts and signs:
+
+| Model | Task | Parameters | Bytes per update (as sent by Flower) |
+|---|---|---|---|
+| MLP | binary | 58,178 | **233,736 B** |
+| MLP | multiclass | 58,698 | **235,816 B** |
+| 1D-CNN | binary | 57,106 | **229,704 B** |
+| 1D-CNN | multiclass | 58,266 | **234,344 B** |
+
+The full reports come from `python scripts/model_summary.py data=unsw_nb15 model=mlp` (or `model=cnn1d`).
 
 ## 6. `build_loss(cfg, class_weights)` with local class weights
 
@@ -150,6 +186,7 @@ loss = loss_fn(model(X_batch), y_batch)     # logits + int64 targets
 
 - **Same call for both tasks.** `build_loss` checks `model.loss.use_class_weights` for `cfg.data.task`. When weights are off (the multiclass default), it ignores what you pass and returns plain cross-entropy, so your client code doesn't change. To check: `from pq_fedids.models import class_weights_enabled; class_weights_enabled(cfg)`.
 - **Loss options:** `model.loss.name=focal` switches to focal loss (`model.loss.focal_gamma`, default 2.0). `model.loss.use_class_weights=false` turns weighting off for both tasks.
+- **Same loss defaults for the CNN.** `configs/model/cnn1d.yaml` has the same `loss` block as the MLP (binary weighted, multiclass unweighted). Everything in this section applies to both models.
 - **Weights are used as given:** `build_loss` doesn't cap or rescale the weights you pass in. Make them with `local_class_weights` (FL) or take `meta["class_weights"]` (centralized).
 
 ### Multiclass: start with no class weights
@@ -210,7 +247,7 @@ The cap gives every class rarer than 1/50 of the average frequency the same weig
 
 ## 7. Runnable example (dummy data)
 
-Save this as any `.py` file and run it with the venv active. It uses 5 Dirichlet clients and runs one local epoch each plus one FedAvg step, all without Flower.
+Save this as any `.py` file and run it with the venv active. It uses 5 Dirichlet clients and runs one local epoch each plus one FedAvg step, all without Flower. To try the CNN, add `"model=cnn1d"` to the overrides; nothing else changes.
 
 ```python
 """Person A interfaces on dummy data: 5 clients, one FedAvg round, no files needed."""
@@ -319,4 +356,4 @@ class IDSClient(fl.client.NumPyClient):
         return loss, len(self.data.y_val), {"accuracy": acc}
 ```
 
-`evaluate` here uses the client's **local** validation split. Global evaluation on `X_test, y_test` belongs on the server. When `evaluate(model, X, y)` arrives in Phase 6, it will return accuracy, precision, recall, macro F1, per-class F1, FPR, ROC-AUC, PR-AUC and the confusion matrix, so swap it in then.
+`evaluate` here uses the client's **local** validation split. Global evaluation on `X_test, y_test` belongs on the server. For that, use `from pq_fedids.evaluation.metrics import evaluate` (completed in Phase 6). `evaluate(model, X, y)` returns accuracy, precision, recall, macro F1, per-class F1, FPR, ROC-AUC, PR-AUC and the confusion matrix, for either model.
