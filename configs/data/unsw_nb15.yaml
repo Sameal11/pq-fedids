@@ -1,9 +1,59 @@
-# UNSW-NB15 dataset settings. File names are filled in during Phase 2,
-# once the official CSVs are in data/raw/unsw_nb15/.
+# UNSW-NB15 dataset settings.
+# Source: official UNSW "partitioned" CSVs (Moustafa and Slay, 2015), placed in
+# data/raw/unsw_nb15/. These files already exclude srcip, sport, dstip, dsport,
+# stime and ltime; the only identifier left is the row number `id`.
 name: unsw_nb15
 raw_dir: data/raw/unsw_nb15
+
+files:
+  train: UNSW_NB15_training-set.csv   # 175,341 rows, 45 columns
+  test: UNSW_NB15_testing-set.csv     # 82,332 rows, 45 columns
+  features: NUSW-NB15_features.csv    # descriptions of the full 49-column version
+
+encoding: utf-8-sig          # the data CSVs start with a UTF-8 BOM; utf-8-sig strips it
+features_encoding: cp1252    # the feature-description file is Windows-1252, not UTF-8
+
+row_id_column: id            # row number only; ignored when looking for duplicates
 label_column: label          # 0 = normal, 1 = attack (binary)
 attack_cat_column: attack_cat  # 9 attack families + Normal (multiclass)
+normal_class: Normal         # attack_cat value for benign traffic
+
 task: binary                 # binary | multiclass
-test_size: 0.2               # held-out global test set no client trains on
-val_size: 0.1
+test_size: 0.2               # held-out global test set no client trains on (of all cleaned rows)
+val_size: 0.1                # validation share OF THE TRAINING PART (overall 72/8/20)
+stratify_column: attack_cat  # keep every attack family's share equal across splits
+
+# Phase 3 preprocessing (scripts/preprocess.py). Order: combine files -> drop
+# NaN/inf rows -> drop/clip columns -> duplicate & conflict rules -> split ->
+# fit TabularPreprocessor on train only -> transform train/val/test.
+preprocess:
+  drop_columns: [id, stcpb, dtcpb]   # row number + random TCP sequence numbers
+  clip_upper:
+    is_ftp_login: 1                  # documented as binary; raw data has 2 and 4
+  categorical_columns: [proto, service, state]   # one-hot encoded
+  rare_categories:                   # values below this share of TRAIN rows -> "other"
+    proto: 0.001                     # cleaned train: keeps tcp, udp, arp, unas, ospf (gap: ospf 193 rows, sctp 52)
+  other_label: other
+  log1p_skew_threshold: 2.0          # log1p if non-negative, >2 distinct values, skew > this (train)
+  # proto grouping and float32 rounding can make two different raw records
+  # identical model inputs. If true, drop val rows whose model input equals a
+  # train row, and test rows equal to a train or val row (nothing is fitted).
+  drop_eval_rows_seen_in_train: true
+
+# Phase 4 client partitioning (only train.parquet is split; test.parquet is the
+# global test set). num_clients / strategy / dirichlet_alpha live in the shared
+# configs/default.yaml `partition:` block and take priority over this block.
+partition:
+  min_client_size: 1000        # dirichlet & quantity resample (same seed stream) until every client has this many rows
+  max_resample_tries: 1000
+  local_val_size: 0.1          # each client's local validation share (stratified by attack_cat where possible)
+  quantity_alpha: 0.5          # quantity skew: client sizes ~ Dirichlet(quantity_alpha)
+  domain:                      # PROXY for network segments: UNSW-NB15's partitioned files have no IPs/days left,
+    column_prefix: service_    # so each client = one family of services (decoded from the one-hot columns).
+    groups:                    # Limitation: service is also a model input, so it is constant within a client.
+      no_service: ["-"]
+      web: [http, ssl]
+      dns_infra: [dns, dhcp, snmp, radius]
+      mail: [smtp, pop3]
+      file_remote: [ftp, ftp-data, ssh, irc]
+

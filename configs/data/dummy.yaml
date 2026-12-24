@@ -1,0 +1,23 @@
+# Dummy dataset: random data shaped like processed UNSW-NB15, generated in
+# memory (no files needed). Lets Person B build and test the Flower client and
+# server before the real data exists:
+#   load_partitions(cfg) with data=dummy
+# Classes have different means, so a model can learn something (loss falls).
+# NOT real traffic: never report results from it.
+name: dummy
+task: binary                 # binary | multiclass
+n_features: 65               # same input_dim as processed UNSW-NB15
+n_train: 6000                # rows that are split across clients
+n_test: 1500                 # global test set
+class_names: [Normal, Generic, Exploits, Fuzzers, DoS, Reconnaissance, Analysis, Backdoor, Shellcode, Worms]
+class_probs: [0.556, 0.048, 0.172, 0.124, 0.029, 0.055, 0.003, 0.002, 0.009, 0.002]  # ~ cleaned UNSW-NB15 shares
+normal_class: Normal         # binary label = 0 for this class, 1 otherwise
+class_separation: 1.0        # distance between class means (higher = easier task)
+
+partition:
+  min_client_size: 100
+  max_resample_tries: 1000
+  local_val_size: 0.1
+  quantity_alpha: 0.5
+  domain:
+    n_groups: 5                # dummy has no services: rows get random group ids

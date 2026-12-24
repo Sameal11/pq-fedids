@@ -1,4 +1,38 @@
-# MLP settings (implemented in Phase 5). 3 to 4 dense layers per the guide.
+# MLP settings (Phase 5). Guide Section 6: 3 to 4 dense layers, first baseline.
+# input_dim and num_classes are NOT set here: build_model(cfg) reads them from
+# the processed metadata (or the dummy config) so they always match the data.
 name: mlp
-hidden_dims: [256, 128, 64]
+hidden_dims: [256, 128, 64]   # 3 hidden + 1 output layer = 4 dense layers
 dropout: 0.2
+norm: none                    # none | layernorm. Never batchnorm: its running statistics
+                              # average badly under FedAvg with non-IID clients (see mlp.py).
+
+loss:
+  name: cross_entropy         # cross_entropy | focal
+  # Class weights per task (a plain true/false applies to both tasks).
+  # Weighted = balanced weights: local_class_weights(y_train) in FL, meta["class_weights"] centralized.
+  # multiclass: false was CHOSEN ON MEAN VALIDATION MACRO F1 (Phase 6 loss ablation, centralized MLP,
+  # UNSW-NB15, seeds 42-46; results/reports/centralized_mlp_unsw_nb15_multiclass_comparison.md):
+  #   CE no weights 0.6273 ± 0.0082 | focal g=2 no weights 0.6198 ± 0.0053 |
+  #   weighted CE cap 10 0.5611 ± 0.0164 | weighted CE cap 50 0.5221 ± 0.0121.
+  # Weighted multiclass flagged ~28% of normal flows as attacks (mostly Fuzzers): Normal's weight is
+  # tiny next to every attack class. Binary keeps weights: its two weights are close (0.89 / 1.11).
+  # Weighted multiclass stays available as an ablation: model.loss.use_class_weights.multiclass=true
+  # Phase 7 added a tie rule for all models (scripts/compare_centralized.py; added after the XGBoost
+  # multiclass near-tie): settings within one std of the best val macro F1 tie, lowest val FPR wins.
+  # Re-checked here: focal (0.6198) ties with CE (0.6273 ± 0.0082) but has higher val FPR
+  # (0.0705 vs 0.0528), so CE without weights stays the multiclass default.
+  use_class_weights:
+    binary: true
+    multiclass: false
+  max_class_weight: 50.0      # cap on the balanced weight (1 = class at average frequency), applied before
+                              # normalising to mean 1 over present classes; null = no cap (still normalised)
+  focal_gamma: 2.0            # focal only; 0 makes focal identical to weighted cross-entropy
+
+# Centralized baseline (Phase 6). Separate from the shared training.epochs (20),
+# which is left for the federated runs.
+centralized:                  # scripts/train_centralized.py only; optimizer, lr and batch_size come from the shared `training:` block
+  max_epochs: 50
+  patience: 5                 # stop after this many epochs without a better validation score
+  monitor: f1_macro           # validation metric for early stopping and checkpointing (higher = better)
+  min_delta: 0.0              # an improvement must be larger than this
