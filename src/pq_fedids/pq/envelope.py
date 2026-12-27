@@ -276,7 +276,7 @@ class ClientPQ:
                 raise SecurityError("Offer has no server KEM public key")
 
         with self._lock:
-            if round_ < self._round:
+            if round_ <= self._round:
                 raise SecurityError("wrong round")
             self._round = round_
             if self.suite.mode != "off":
@@ -375,13 +375,13 @@ class ServerPQ:
                 raise SecurityError("wrong round")
             if round_ != self._round:
                 raise SecurityError("wrong round")
-            if raw in self._seen_envelopes:
+            if cid in self._seen_envelopes:
                 raise SecurityError("replay")
 
             if self.suite.mode == "off":
                 if cid not in self._client_registry:
                     raise SecurityError("unknown client")
-                self._seen_envelopes.add(raw)
+                self._seen_envelopes.add(cid)
                 return ciphertext
 
             public_key = self._client_registry.get(cid)
@@ -401,7 +401,7 @@ class ServerPQ:
                 plaintext = AESGCM(key).decrypt(nonce, ciphertext, _aad(round_, cid))
             except InvalidTag as exc:
                 raise SecurityError("AEAD decryption failed") from exc
-            self._seen_envelopes.add(raw)
+            self._seen_envelopes.add(cid)
             return plaintext
 
     def open_with_sender(self, envelope: bytes) -> tuple[str, bytes]:
