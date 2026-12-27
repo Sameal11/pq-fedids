@@ -11,6 +11,7 @@ name = "pq_fedids"
 version = "0.1.0"
 description = "PQ-FedIDS: Post-Quantum Federated Intrusion Detection System"
 requires-python = ">=3.11"
+dependencies = ["cryptography", "liboqs-python", "numpy"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -18,3 +19,9 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+## person c chnages 
+
+
+[project.optional-dependencies]
+dev = ["pytest"]
