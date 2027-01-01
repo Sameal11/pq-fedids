@@ -1,0 +1,6 @@
+# Trimmed mean (robust_aggregation.py): drops the highest and lowest values of every weight.
+name: trimmed_mean
+rounds: 50
+local_epochs: 1
+cpus_per_client: 2
+max_malicious: 3     # how many values are dropped on each side, less than half of the clients

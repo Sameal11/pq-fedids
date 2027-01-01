@@ -1,0 +1,7 @@
+# Krum (robust_aggregation.py): keeps the updates that are closest to their neighbours.
+name: krum
+rounds: 50
+local_epochs: 1
+cpus_per_client: 2
+max_malicious: 3     # needs more than 2 * max_malicious + 2 clients
+select: 1            # 1 = Krum. More = Multi-Krum, the average of that many updates.

@@ -1,0 +1,6 @@
+# Malicious clients train on wrong labels. The guide asks for 10% and 30% of the
+# clients, which needs partition.num_clients=10.
+name: label_flipping
+fraction: 0.3        # share of the clients that are malicious
+labels: to_normal    # to_normal (every attack is called normal) | swap (class c becomes C-1-c)
+scale: 1             # the update is sent as it is

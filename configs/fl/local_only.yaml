@@ -1,0 +1,5 @@
+# Lower bound (guide Section 9): every client trains alone, nothing is shared.
+# Keep rounds and local_epochs equal to the federated run you compare with.
+name: local_only
+rounds: 50
+local_epochs: 1

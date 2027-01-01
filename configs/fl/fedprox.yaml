@@ -1,0 +1,8 @@
+# FedProx (guide Section 6): FedAvg plus a penalty that keeps each client's
+# weights near the global model. Meant for clients with very different data.
+name: fedprox
+rounds: 50
+local_epochs: 1       # the penalty matters more with more local epochs
+cpus_per_client: 2    # simulation only: CPU cores per client process
+mu: 0.01              # penalty strength, guide: 0.01 to 0.1. 0 gives FedAvg.
+                      # Choose it on validation scores, never on test scores.

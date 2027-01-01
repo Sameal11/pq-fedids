@@ -1,0 +1,7 @@
+# Where `flwr run` finds the server (used as ~/.flwr/config.toml in the container).
+[superlink]
+default = "demo"
+
+[superlink.demo]
+address = "server:8000"
+insecure = true

@@ -1,0 +1,8 @@
+# Norm clipping (robust_aggregation.py): updates longer than the median length are
+# shortened to it, then averaged as in FedAvg.
+name: norm_clipping
+rounds: 50
+local_epochs: 1
+cpus_per_client: 2
+max_malicious: 3     # less than half of the clients, or the median length is not safe either.
+                     # Only used for this check.

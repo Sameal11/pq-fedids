@@ -1,0 +1,12 @@
+# Exact versions the demo image was written for. No xgboost, plots or Ray: not needed here.
+cryptography==50.0.2
+flwr==1.47.0
+hydra-core==1.3.8
+joblib==1.6.0
+liboqs-python==0.17.0
+numpy==2.4.6
+omegaconf==2.3.1
+pandas==3.1.2
+pyarrow==27.0.0
+scikit-learn==1.9.1
+torch==2.16.0+cpu
