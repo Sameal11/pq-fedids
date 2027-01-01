@@ -1,0 +1,13 @@
+# Top-level config for scripts/run_federated.py: everything in default.yaml,
+# plus the federated settings. default.yaml itself is shared and unchanged.
+defaults:
+  - default
+  - fl: fedavg
+  - attack: none
+  - _self_
+
+pq: "off"             # security layer: off | classical (X25519 + ECDSA) | pq (ML-KEM-768 + ML-DSA-65)
+
+paths:
+  signing_keys: keys  # signing keys, needed for classical and pq. Create them once with
+                      # python -m pq_fedids.pq.keystore --mode pq server client0 client1 client2 client3 client4

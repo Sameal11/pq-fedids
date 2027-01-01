@@ -1,0 +1,7 @@
+# FedAvg (guide Section 6): the server averages client weights by data size.
+# Optimizer, lr and batch size come from the shared `training:` block;
+# training.epochs is not used here, local_epochs is.
+name: fedavg
+rounds: 50            # guide: 50 to 100
+local_epochs: 1       # guide: 1 to 5 epochs per client per round
+cpus_per_client: 2    # simulation only: CPU cores per client process

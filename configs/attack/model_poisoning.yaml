@@ -1,0 +1,5 @@
+# Malicious clients scale their update by a large factor (guide: one client).
+name: model_poisoning
+fraction: 0.1        # 1 of 10 clients
+labels: none         # none | to_normal | swap: wrong labels can be combined with scaling
+scale: 10            # negative values push the model in the opposite direction

@@ -1,0 +1,8 @@
+# Only what the image needs. Keys, data and results must never end up in it.
+*
+!pyproject.toml
+!src
+!configs
+!demo
+**/__pycache__
+**/*.egg-info

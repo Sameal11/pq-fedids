@@ -1,0 +1,7 @@
+# Coordinate-wise median (robust_aggregation.py). Ignores the number of rows per client.
+name: median
+rounds: 50
+local_epochs: 1
+cpus_per_client: 2
+max_malicious: 3     # assumed upper limit, must be less than half of the clients. The median
+                     # itself does not use it: it only stops impossible settings.
